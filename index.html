@@ -441,8 +441,19 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");
 const starStr=n=>"★".repeat(n)+"<i>"+"★".repeat(3-n)+"</i>";
 const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
-// próximo módulo recomendado: a partir do nível do nivelamento, o primeiro ainda sem 2 estrelas
+/* ---------- ORDEM DOS MÓDULOS ----------
+   S.at guarda, em cada segmento, o módulo em que a pessoa está. A sequência segue a lista a partir dele:
+   módulos anteriores que ficaram para trás não voltam a ser sugeridos. */
+if(!S.at){S.at={};for(const id of Object.keys(S.stars))if(BYID[id])S.at[BYID[id].seg]=id;} // quem já usava: o último módulo que começou a fazer
+const learned=m=>S.stars[m.id]>=2;
+const after=m=>{
+  const a=ALL.filter(x=>x.seg===m.seg&&playable(x)),rest=a.slice(a.indexOf(m)+1);
+  return rest.find(x=>!learned(x))||a.find(x=>x!==m&&!learned(x))||rest[0]||a[0]; // só recomeça depois do último módulo do C1
+};
+// onde continuar: o módulo atual, se ainda não tem 2 estrelas, ou o seguinte; sem histórico, o nível do nivelamento
 const nextMod=s=>{
+  const at=BYID[(S.at||{})[s]];
+  if(at&&playable(at))return learned(at)?after(at):at;
   const base=Math.max(0,LEVELS.indexOf(S.placed||"A0"));
   const c=ALL.filter(m=>m.seg===s&&playable(m)&&LEVELS.indexOf(m.lvl)>=base);
   return c.find(m=>!(S.stars[m.id]>=2))||c[0]||ALL.find(m=>m.seg===s&&playable(m));
@@ -522,11 +533,12 @@ let R=null;
 function mkQ(m,idx){const [main,tip]=m.q[idx].split("»");const [s,...o]=main.split("|");return{id:m.id+"#"+idx,mod:m,s,ans:o[0],opts:shuffle(o),tip:tip||m.tip};}
 const fromId=id=>{const [mid,i]=id.split("#");return BYID[mid]&&BYID[mid].q?mkQ(BYID[mid],+i):null;};
 function newRound(kind,qs,extra){R=Object.assign({kind,qs,i:0,ok:0,xp:0,combo:0,best:0,log:[]},extra);show("quiz");renderQ();}
-function start(m){
+function start(m,aside){ // aside: estudo avulso (vindo do Recorde), não muda o ponto em que a pessoa está
   // prioriza perguntas que você já errou neste módulo, completa com sorteio
   const idx=m.q.map((_,i)=>i), wrongHere=idx.filter(i=>S.srs[m.id+"#"+i]);
   const pick=[...shuffle(wrongHere),...shuffle(idx.filter(i=>!wrongHere.includes(i)))].slice(0,ROUND);
-  S.lastSeg=m.seg; newRound("mod",shuffle(pick).map(i=>mkQ(m,i)),{mod:m});
+  S.lastSeg=m.seg; if(!aside){S.at[m.seg]=m.id;S.tab[m.seg]=m.lvl;} save();
+  newRound("mod",shuffle(pick).map(i=>mkQ(m,i)),{mod:m,aside:!!aside});
 }
 function startReview(){ // até 10 vencidas, as mais atrasadas primeiro
   const ids=dueIds().filter(id=>fromId(id));
@@ -623,7 +635,7 @@ function finish(){
   $("rStars").innerHTML=rv?"🔁":starStr(st);
   $("rTitle").textContent=rv?"Revisão concluída":["Vamos tentar de novo?","Bom começo!","Muito bem!","Perfeito!"][st];
   $("rAcc").textContent=acc+"%";$("rXp").textContent="+"+R.xp;$("rCombo").textContent=R.best;
-  const m=R.mod,seg=m?m.seg:S.lastSeg,n=nextMod(seg),retry=!rv&&st<2;
+  const m=R.mod,aside=R.aside,seg=m?m.seg:S.lastSeg,n=m&&!aside?after(m):nextMod(seg),retry=!rv&&st<2;
   const more=dueIds().length;
   $("rNote").hidden=!rv;
   if(rv){
@@ -635,8 +647,8 @@ function finish(){
   }
   $("rNext").textContent=retry?"Tentar de novo ▸":rv?(more?`Revisar mais (${more}) ▸`:"Voltar ao início"):"Próximo: "+n.t+" ▸";
   $("rRetry").textContent=retry?"Pular para o próximo":rv?"Início":"Repetir";
-  $("rNext").onclick=()=>retry?start(m):rv?(more?startReview():go("home")):start(n);
-  $("rRetry").onclick=()=>retry?start(n):rv?go("home"):start(m);
+  $("rNext").onclick=()=>retry?start(m,aside):rv?(more?startReview():go("home")):start(n);
+  $("rRetry").onclick=()=>retry?start(n):rv?go("home"):start(m,aside);
   show("result");
 }
 
@@ -685,7 +697,7 @@ function finishRec(){
   $("reRight").innerHTML=good.map(x=>`<div class="item ok"><div class="s">${esc(x.q.s).replace("___","<u>"+esc(x.q.ans)+"</u>")}</div><div class="meta"><span>${x.q.mod.lvl} · ${esc(x.q.mod.t)}</span></div></div>`).join("")||`<p class="empty">—</p>`;
   R=null; show("recEnd");
 }
-$("reWrong").onclick=e=>{const b=e.target.closest(".study");if(b)start(BYID[b.dataset.mod]);};
+$("reWrong").onclick=e=>{const b=e.target.closest(".study");if(b)start(BYID[b.dataset.mod],true);};
 $("reAgain").onclick=startRec;
 $("reHome").onclick=()=>go("home");
 
@@ -722,7 +734,7 @@ function placeNext(){
   const r=R.post.indexOf(Math.max(...R.post)),all=r===LEVELS.length,k=all?r-1:r,L=LEVELS[k];
   const near=[r-1,r+1].filter(z=>z>=0&&z<LEVELS.length&&!all).find(z=>R.post[z]>=.3); // resultado na fronteira
   const by=LEVELS.map(l=>{const a=R.log.filter(x=>x.q.mod.lvl===l);return a.length?`${l} <b>${a.filter(x=>x.ok).length}/${a.length}</b>`:"";}).filter(Boolean);
-  Object.assign(S,{placed:L,placeDone:1,lastSeg:"g"});S.tab.g=S.tab.v=L;save();R=null;
+  Object.assign(S,{placed:L,placeDone:1,lastSeg:"g",at:{}});S.tab.g=S.tab.v=L;save();R=null;
   $("peLv").innerHTML=`${L}<small>${LVNAME[L]}</small>`;
   $("peSteps").innerHTML=steps(r,k);
   $("peTxt").innerHTML=(all?"Você foi bem em todos os níveis. Siga no C1 para lapidar o avançado.":
@@ -734,7 +746,7 @@ function placeNext(){
   $("peGo").textContent=`Começar: ${n.t} ▸`;$("peGo").onclick=()=>start(n);
   show("placeEnd");
 }$("plGo").onclick=startPlace;
-$("plSkip").onclick=()=>{Object.assign(S,{placed:"A0",placeDone:1});S.tab.g=S.tab.v="A0";save();go("home");};
+$("plSkip").onclick=()=>{Object.assign(S,{placed:"A0",placeDone:1,at:{}});S.tab.g=S.tab.v="A0";save();go("home");};
 $("peHome").onclick=()=>go("home");
 $("placeLink").onclick=openPlace;
 
